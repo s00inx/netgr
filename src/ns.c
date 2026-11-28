@@ -8,6 +8,7 @@
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <sched.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -96,6 +97,38 @@ int ns_exec(const int ns, const char *argv[]) {
   if (code == 127)
     return -ENOENT; // exec fail
   return code;
+}
+
+// execute cmdline (string) in ns
+// DO NOT work with ", 2 words like 1 argv, ; (use ns_exec with [] instead)
+int ns_exec_str(int ns, const char *cmdline) {
+  if (!cmdline) {
+    return -EINVAL;
+  }
+
+  char *buf = strdup(cmdline); // strtok modifies buf
+  if (!buf) {
+    return -1;
+  }
+
+  const char *argv[64];
+  int n_arg = 0;
+  char *s = NULL;
+
+  char *tok = strtok_r(buf, " \t\n", &s);
+  while (tok && n_arg < 63) {
+    argv[n_arg++] = tok;
+    tok = strtok_r(NULL, " \t\n", &s);
+  }
+  argv[n_arg] = NULL;
+
+  if (n_arg == 0) {
+    free(buf);
+    return -EINVAL;
+  }
+  int ret = ns_exec(ns, argv);
+  free(buf);
+  return ret;
 }
 
 // enter to namespace via fd

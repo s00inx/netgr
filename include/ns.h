@@ -51,6 +51,7 @@ int if_add_addr(struct mnl_socket *nl, const char *ifname, const char *ip,
                 uint8_t prefix);
 
 int ns_exec(const int ns, const char *argv[]);
+int ns_exec_str(int ns, const char *cmdline);
 int do_ping(const int fd, const char *toip);
 int do_traceroute(const int fd, const char *toip);
 

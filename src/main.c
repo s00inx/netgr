@@ -37,7 +37,6 @@ int main(void) {
   struct iface r_out = {.name = "r1"};
 
   // 2. apply this to kernel
-
   // create our links
   veth_pair(main, r_in.name, i0.name);
   veth_pair(main, r_out.name, i1.name);
