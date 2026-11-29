@@ -24,14 +24,18 @@ struct iface {
   char name[IFNAMSIZ];
   uint32_t ip; // ip in network byte order
   uint8_t prefix;
-  struct node *n;
+
+  int ns; // where is iface
 };
 
-struct link {
-  struct iface *a;
-  struct iface *b;
-
-  char type;
+// tc netem parameters for exact link
+struct link_netem {
+  int delay;
+  int jitter;
+  int limit;
+  float loss;
+  float duplicate;
+  float corrupt;
 };
 
 struct mnl_socket *initmnl();
@@ -61,3 +65,8 @@ struct ifinfomsg *enterifi(struct nlmsghdr *nlh);
 
 extern uint32_t seq;
 uint32_t next_seq();
+
+int link_set_netem(int ns, const char *ifname, const struct link_netem *p,
+                   uint8_t replace, const int parent, const int classid,
+                   const int handle);
+int link_set_bw(int ns, const char *ifname, int rate_kb, int handle);

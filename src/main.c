@@ -1,5 +1,22 @@
 #include "ns.h"
+#include <errno.h>
 #include <libmnl/libmnl.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+// add interface to node struct
+int node_enterif(struct node *n, struct iface *iface) {
+  if (n->n_if == 8) { // hardcode
+    return -1;
+  }
+
+  n->ifs[n->n_if] = iface;
+  n->n_if++;
+
+  return 0;
+}
 
 int main(void) {
   int f;
@@ -36,6 +53,11 @@ int main(void) {
   struct iface r_in = {.name = "r0"};
   struct iface r_out = {.name = "r1"};
 
+  node_enterif(&n, &i0);
+  node_enterif(&m, &i1);
+  node_enterif(&n, &r_in);
+  node_enterif(&n, &r_out);
+
   // 2. apply this to kernel
   // create our links
   veth_pair(main, r_in.name, i0.name);
@@ -43,9 +65,13 @@ int main(void) {
 
   // move link ends to nodes
   if_moveto(main, i0.name, n.fd);
+  i0.ns = n.fd;
   if_moveto(main, i1.name, m.fd);
+  i1.ns = m.fd;
   if_moveto(main, r_in.name, r.fd);
+  r_in.ns = r.fd;
   if_moveto(main, r_out.name, r.fd);
+  r_out.ns = r.fd;
 
   // setup interfaces from nses
   // client
@@ -53,23 +79,29 @@ int main(void) {
   struct mnl_socket *nl = initmnl();
   if (if_add_addr(nl, i0.name, "10.0.0.1", 24) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, i0.name) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, "lo") < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (ns_add_default_route(nl, i0.name, "10.0.0.254") < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
+
+  printf("client: created fd = %d\n", n.fd);
   mnl_socket_close(nl);
   ns_exit(f);
 
@@ -78,34 +110,43 @@ int main(void) {
   nl = initmnl();
   if (if_add_addr(nl, r_in.name, "10.0.0.254", 24) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, r_in.name) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, "lo") < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_add_addr(nl, r_out.name, "10.0.2.254", 24) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, r_out.name) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (sysctl_write("/proc/sys/net/ipv4/ip_forward", "1") < 0) {
     puts("set ip forward");
+    mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   };
+  printf("router: created fd = %d\n", r.fd);
 
+  mnl_socket_close(nl);
   ns_exit(f);
 
   // server
@@ -113,28 +154,58 @@ int main(void) {
   nl = initmnl();
   if (if_add_addr(nl, i1.name, "10.0.2.1", 24) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, i1.name) < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (if_up(nl, "lo") < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
 
   if (ns_add_default_route(nl, i1.name, "10.0.2.254") < 0) {
     mnl_socket_close(nl);
+    ns_exit(f);
     return -1;
   }
+
+  printf("server: created fd = %d\n", m.fd);
 
   mnl_socket_close(nl);
   ns_exit(f);
 
+  if (link_set_bw(r.fd, r_in.name, 5000, 1) < 0) {
+    printf("%s", strerror(errno));
+    return -1;
+  };
+
+  struct link_netem p = {
+      .delay = 20,
+      .jitter = 5,
+  };
+
+  if (link_set_netem(r.fd, r_in.name, &p, 0, 1, 1, 2) < 0) {
+    printf("%s\n", strerror(errno));
+    return -1;
+  }
+
+  pid_t pid = getpid();
+  printf("started. pid = %d\n", pid);
+
   // 3. exec testing programs
   do_traceroute(n.fd, "10.0.2.1");
+  // sleep for debug via sudo nsenter
+  sleep(1 << 16);
+
+  close(n.fd);
+  close(m.fd);
+  close(r.fd);
   return 0;
 }

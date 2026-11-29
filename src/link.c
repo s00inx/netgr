@@ -1,90 +1,144 @@
 #include "ns.h"
-#include <asm-generic/errno-base.h>
+
+#include <asm-generic/errno.h>
 #include <stdio.h>
+#include <string.h>
 
 // configure netem to link via link_set_netem func
 // to set netem user should describe netem in struct link_netem
 // then apply this to kernel by link_set_netem function
 // there is 1 tc qdisc for interface so every new link_set_netem replacing old
-// qdisc and making new based on link_netem
-
-// tc netem parameters for exact link
-struct link_netem {
-  int delay;
-  int jitter;
-  int limit;
-  float loss;
-  float duplicate;
-  float corrupt;
-};
+// qdisc and making new based on link_netem, for netem + tbf on 1 iface i use
+// tbf->netem hierarchy
 
 // set current netem parameters to link via link ifname
+// netem is classless so only parent <parent:classid> can be passed, no child
+// qdiscs, if netem is "root" qdisc (no tbf on iface), 0 should be passed to
+// parent, for tbf only class is :1 so for tbf only 1 should be passed to
+// classid; htb and classes will be added soon
 int link_set_netem(int ns, const char *ifname, const struct link_netem *p,
-                   uint8_t replace) {
-  if (replace > 0) {
-    char *cmd = {0};
-    snprintf(cmd, 64, "tc qdisc del dev %s root", ifname);
-    if (ns_exec_str(ns, cmd) < 0) {
-      return -EINVAL;
-    };
+                   uint8_t replace, const int parent, const int classid,
+                   const int handle) {
+  char hie[64];
+  if (parent < 0) {
+    return -EINVAL;
+  } else if (parent == 0) {
+    snprintf(hie, sizeof(hie), "root");
+  } else {
+    if (handle <= 0) {
+      snprintf(hie, sizeof(hie), "parent %d:%d", parent, classid);
+    } else {
+      snprintf(hie, sizeof(hie), "parent %d:%d handle %d:", parent, classid,
+               handle);
+    }
   }
 
-  // if (!p || (p->delay_ms == 0 && p->loss_pct == 0.0f && ...))
-  //   return 0;
+  char cmd[256];
+  if (replace > 0) {
+    int n = snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s %s", ifname, hie);
+    if (n < 0 || (size_t)n >= sizeof(cmd)) {
+      return -ENAMETOOLONG;
+    }
+    if (ns_exec_str(ns, cmd) < 0) {
+      return -EINVAL;
+    }
+  }
 
-  // stack buffers for argv
-  char delay_buf[32], jitter_buf[32], loss_buf[32], dup_buf[32],
-      corrupt_buf[32], limit_buf[16];
-  const char *argv[40];
-  int n = 0;
+  // delete netem for link
+  if (p == NULL) {
+    return 0;
+  }
 
-  argv[n++] = "tc";
-  argv[n++] = "qdisc";
-  argv[n++] = "add";
-  argv[n++] = "dev";
-  argv[n++] = ifname;
-  argv[n++] = "root";
-  argv[n++] = "netem";
+  size_t off = 0;
+  int n = snprintf(cmd + off, sizeof(cmd) - off, "tc qdisc add dev %s %s netem",
+                   ifname, hie);
+  if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+    return -ENAMETOOLONG;
+  }
+  off += (size_t)n;
 
   // delay + jitter
   if (p->delay > 0 || p->jitter > 0) {
-    snprintf(delay_buf, sizeof(delay_buf), "%dms", p->delay);
-    argv[n++] = "delay";
-    argv[n++] = delay_buf;
+    n = snprintf(cmd + off, sizeof(cmd) - off, " delay %dms", p->delay);
+    if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+      return -ENAMETOOLONG;
+    }
+    off += (size_t)n;
+
     if (p->jitter > 0) {
-      snprintf(jitter_buf, sizeof(jitter_buf), "%dms", p->jitter);
-      argv[n++] = jitter_buf;
+      n = snprintf(cmd + off, sizeof(cmd) - off, " %dms", p->jitter);
+      if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+        return -ENAMETOOLONG;
+      }
+      off += (size_t)n;
     }
   }
 
   // loss — %
   if (p->loss > 0.0f) {
-    snprintf(loss_buf, sizeof(loss_buf), "%g%%", p->loss);
-    argv[n++] = "loss";
-    argv[n++] = loss_buf;
+    n = snprintf(cmd + off, sizeof(cmd) - off, " loss %g%%", p->loss);
+    if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+      return -ENAMETOOLONG;
+    }
+    off += (size_t)n;
   }
 
   // duplicate — %
   if (p->duplicate > 0.0f) {
-    snprintf(dup_buf, sizeof(dup_buf), "%g%%", p->duplicate);
-    argv[n++] = "duplicate";
-    argv[n++] = dup_buf;
+    n = snprintf(cmd + off, sizeof(cmd) - off, " duplicate %g%%", p->duplicate);
+    if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+      return -ENAMETOOLONG;
+    }
+    off += (size_t)n;
   }
 
   // corrupt — %
   if (p->corrupt > 0.0f) {
-    snprintf(corrupt_buf, sizeof(corrupt_buf), "%g%%", p->corrupt);
-    argv[n++] = "corrupt";
-    argv[n++] = corrupt_buf;
+    n = snprintf(cmd + off, sizeof(cmd) - off, " corrupt %g%%", p->corrupt);
+    if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+      return -ENAMETOOLONG;
+    }
+    off += (size_t)n;
   }
 
   // limit
   if (p->limit > 0) {
-    snprintf(limit_buf, sizeof(limit_buf), "%d", p->limit);
-    argv[n++] = "limit";
-    argv[n++] = limit_buf;
+    n = snprintf(cmd + off, sizeof(cmd) - off, " limit %d", p->limit);
+    if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
+      return -ENAMETOOLONG;
+    }
+    off += (size_t)n;
   }
 
-  argv[n++] = NULL;
-  return ns_exec(ns, argv);
+  fprintf(stderr, "%s\n", cmd);
+  return ns_exec_str(ns, cmd);
+}
+
+enum link_cond { LC_NONE, LC_WIFI, LC_LTE, LC_3G, LC_SATTELITE };
+
+// set bandwith in kilobits to link
+// note: there is only 1 qdisc that can exist on interface so we need to compose
+// netem and tbf, no struct for it, just int, handle is class id for tbf
+int link_set_bw(int ns, const char *ifname, int rate_kb, int handle) {
+  char hie[64] = {0};
+  if (handle < 0) {
+    return -EINVAL;
+  } else if (handle == 0) {
+    snprintf(hie, sizeof(hie), "root");
+  } else {
+    snprintf(hie, sizeof(hie), "root handle %d:", handle);
+  }
+
+  int burst_kb = rate_kb / 8 / 100;
+  if (burst_kb < 32) {
+    burst_kb = 32;
+  }
+
+  char cmd[256];
+  snprintf(cmd, sizeof(cmd),
+           "tc qdisc add dev %s %s tbf rate %dkbit burst %dkbit latency 400ms",
+           ifname, hie, rate_kb, burst_kb);
+
+  fprintf(stderr, "%s\n", cmd);
+  return ns_exec_str(ns, cmd);
 }
