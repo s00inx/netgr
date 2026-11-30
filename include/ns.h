@@ -29,13 +29,20 @@ struct iface {
 };
 
 // tc netem parameters for exact link
-struct link_netem {
+struct link_qdisc {
+  int root; // for manage qdisc hierarchy ; soon
+  // netem
   int delay;
   int jitter;
   int limit;
   float loss;
   float duplicate;
   float corrupt;
+
+  // tbf
+  int rate_kb;
+  int burst_kb;
+  int latency;
 };
 
 struct mnl_socket *initmnl();
@@ -66,7 +73,8 @@ struct ifinfomsg *enterifi(struct nlmsghdr *nlh);
 extern uint32_t seq;
 uint32_t next_seq();
 
-int link_set_netem(int ns, const char *ifname, const struct link_netem *p,
+int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
                    uint8_t replace, const int parent, const int classid,
                    const int handle);
-int link_set_bw(int ns, const char *ifname, int rate_kb, int handle);
+int link_set_tbf(int ns, const char *ifname, struct link_qdisc *q,
+                 const int handle);
