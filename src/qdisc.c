@@ -14,32 +14,70 @@
 // tbf->netem hierarchy
 
 // set htb for iface / allows to set many classes with own queues/netems
-int link_set_htb(int ns, const char *ifname, int def_cid) {
+int link_set_htb(int ns, const char *ifname, int handle) {
   char cmd[256];
 
   // htb is only root so we need to delete old qdiscs on iface and set new
-  snprintf(cmd, sizeof(cmd), "tc del dev %s root", ifname);
-  if (ns_exec_str(ns, cmd) < 0) {
-    return -1;
-  }
+  // snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s root", ifname);
+  // if (ns_exec_str(ns, cmd) < 0) {
+  //   return -1;
+  // }
 
-  return 0;
-}
+  snprintf(cmd, sizeof(cmd),
+           "tc qdisc add dev %s root handle %d: htb default 10", ifname,
+           handle);
 
-// create htb class with classid / sooner
-int link_htb_class(int ns, const char *ifname, int classid, int rate_kb,
-                   int ceil_kb) {
-  char cmd[256];
-
-  snprintf(
-      cmd, sizeof(cmd),
-      "tc class add dev %s parent 1: classid 1:%d htb rate %dkbit ceil %dkbit",
-      ifname, classid, rate_kb, ceil_kb);
-
+  fprintf(stderr, "%s\n", cmd);
   return ns_exec_str(ns, cmd);
 }
 
-// ы set current netem parameters to link via link ifname
+// create htb class for qdisc, it is necessary when htb is used
+int link_htb_class(int ns, const char *ifname, int htb_handle, int classid,
+                   int rate_kb, int ceil_kb) {
+  char cmd[256];
+  snprintf(cmd, sizeof(cmd),
+           "tc class add dev %s parent %d:1 classid %d:%d htb rate %dkbit ceil "
+           "%dkbit",
+           ifname, htb_handle, htb_handle, classid, rate_kb, ceil_kb);
+
+  fprintf(stderr, "%s\n", cmd);
+  return ns_exec_str(ns, cmd);
+}
+
+// apply filter to htb
+int link_htb_filter(int ns, const char *ifname, int htb_handle, int classid,
+                    int prio, const char *match, const char *v) {
+  char *mask;
+  if (strcmp(match, "sport") == 0 || strcmp(match, "dport") == 0) {
+    mask = "0xffff";
+  } else if (strcmp(match, "src") == 0 || strcmp(match, "dst") == 0) {
+    mask = "0xff";
+  } else {
+    mask = "";
+  }
+
+  char cmd[256];
+  if (mask[0]) {
+    snprintf(cmd, sizeof(cmd),
+             "tc filter add dev %s parent %d: protocol ip prio %d "
+             "u32 match ip %s %s %s flowid %d:%d",
+             ifname, htb_handle, prio, match, v, mask, htb_handle, classid);
+  } else {
+    snprintf(cmd, sizeof(cmd),
+             "tc filter add dev %s parent %d: protocol ip prio %d "
+             "u32 match ip %s %s flowid %d:%d",
+             ifname, htb_handle, prio, match, v, htb_handle, classid);
+  }
+
+  fprintf(stderr, "%s\n", cmd);
+  return ns_exec_str(ns, cmd);
+}
+
+int link_htb_default(int ns, const char *ifname, int htb_handle, int def) {
+  return 0;
+}
+
+// set current netem parameters to link via link ifname
 //  netem is classless so only parent <parent:classid> can be passed, no child
 //  qdiscs, if netem is "root" qdisc (no tbf on iface), 0 should be passed to
 //  parent, for tbf only class is :1 so for tbf only 1 should be passed to
@@ -63,15 +101,15 @@ int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
   }
 
   char cmd[256];
-  if (replace > 0) {
-    int n = snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s %s", ifname, hie);
-    if (n < 0 || (size_t)n >= sizeof(cmd)) {
-      return -ENAMETOOLONG;
-    }
-    if (ns_exec_str(ns, cmd) < 0) {
-      return -EINVAL;
-    }
-  }
+  // if (replace > 0) {
+  //   int n = snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s %s", ifname,
+  //   hie); if (n < 0 || (size_t)n >= sizeof(cmd)) {
+  //     return -ENAMETOOLONG;
+  //   }
+  //   if (ns_exec_str(ns, cmd) < 0) {
+  //     return -EINVAL;
+  //   }
+  // }
 
   // delete netem for link
   if (p == NULL) {

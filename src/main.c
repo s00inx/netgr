@@ -20,6 +20,7 @@ int node_enterif(struct node *n, struct iface *iface) {
 
 int main(void) {
   int f;
+
   // init socket
   struct mnl_socket *main = initmnl();
   if (main == NULL) {
@@ -181,20 +182,40 @@ int main(void) {
   mnl_socket_close(nl);
   ns_exit(f);
 
-  if (link_set_bw(r.fd, r_in.name, 5000, 1) < 0) {
-    printf("%s", strerror(errno));
+  int root = 1;
+  if (link_set_htb(n.fd, i0.name, root) < 0) {
+    printf("%s", strerror(-errno));
+    return -1;
+  }
+
+  if (link_htb_class(n.fd, i0.name, root, 10, 5000, 100000) < 0) {
+    printf("%s", strerror(-errno));
+    return -1;
+  }
+
+  if (link_htb_class(n.fd, i0.name, root, 20, 500, 1000) < 0) {
+    printf("%s", strerror(-errno));
     return -1;
   };
 
-  struct link_netem p = {
+  int ret = link_htb_filter(n.fd, i0.name, root, 10, 1, "dport", "443");
+  if (ret < 0) {
+    printf("%s\n", strerror(-errno));
+    return -1;
+  }
+  ret = link_htb_filter(n.fd, i0.name, root, 20, 1, "dport", "80");
+  if (ret < 0) {
+    printf("%s\n", strerror(-errno));
+    return -1;
+  }
+
+  struct link_qdisc p = {
       .delay = 20,
       .jitter = 5,
   };
 
-  if (link_set_netem(r.fd, r_in.name, &p, 0, 1, 1, 2) < 0) {
-    printf("%s\n", strerror(errno));
-    return -1;
-  }
+  link_set_netem(n.fd, i0.name, &p, 1, root, 10, 100);
+  link_set_netem(n.fd, i0.name, &p, 1, root, 20, 400);
 
   pid_t pid = getpid();
   printf("started. pid = %d\n", pid);
