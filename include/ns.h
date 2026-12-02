@@ -21,6 +21,16 @@ struct node {
   size_t n_if;
 };
 
+// unified structure for ip4/6 addresses
+// in struct iface, might have both -> 2 ip_addr, each for 4/6
+struct ip_addr {
+  uint8_t prefix;
+  union {
+    struct in_addr ip4;
+    struct in6_addr ip6;
+  };
+};
+
 struct iface {
   char name[IFNAMSIZ];
   struct in_addr ip; // ip in network byte order
@@ -52,11 +62,11 @@ struct link_qdisc {
 };
 
 struct mnl_socket *initmnl();
+// apply.c
 int node_apply(struct node *n);
 
-int sysctl_write(const char *to, const char *buf);
-
 // iface.c
+// netlink functions with exact interfaces (mnl_socket, iface name, ...)
 int if_moveto(struct mnl_socket *nl, const char *ifname, int ns);
 int if_up(struct mnl_socket *nl, const char *ifname);
 int if_add_addr(struct mnl_socket *nl, const char *ifname,
@@ -69,21 +79,27 @@ int if_connect(struct mnl_socket *nl, const char *in_name,
                const char *out_name);
 
 // ns.c
+// functions for setting up nses
 int ns_enter(int to);
 int ns_exit(int to);
 int ns_exec(const int ns, const char *argv[]);
 int ns_exec_str(int ns, const char *cmdline);
+int exec_in(const char *argv[]);
+int exec_in_str(char *cmdline);
+int sysctl_write(const char *to, const char *buf);
+
+// examples.c
 int do_ping(const int fd, const char *toip);
 int do_traceroute(const int fd, const char *toip);
 
-// link.c
-int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
+// qdisc.c
+// for setting up qdiscs on ifaces which is linked (ifname, ...)
+int link_set_netem(const char *ifname, const struct link_qdisc *p,
                    uint8_t replace, const int parent, const int classid,
                    const int handle);
-int link_set_tbf(int ns, const char *ifname, struct link_qdisc *q,
-                 const int handle);
-int link_htb_class(int ns, const char *ifname, int htb_handle, int classid,
-                   int rate_kb, int ceil_kb);
-int link_htb_filter(int ns, const char *ifname, int htb_handle, int classid,
-                    int prio, const char *match, const char *v);
-int link_set_htb(int ns, const char *ifname, int handle);
+int link_set_tbf(const char *ifname, struct link_qdisc *q, const int handle);
+int link_htb_class(const char *ifname, int htb_handle, int classid, int rate_kb,
+                   int ceil_kb);
+int link_htb_filter(const char *ifname, int htb_handle, int classid, int prio,
+                    const char *match, const char *v);
+int link_set_htb(const char *ifname, int handle, int def);
