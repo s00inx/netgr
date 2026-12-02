@@ -32,39 +32,6 @@ int sysctl_write(const char *to, const char *buf) {
   return 0;
 }
 
-// add default gateway
-int ns_add_default_route(struct mnl_socket *nl, const char *oif_name,
-                         const char *gw_ip) {
-  char buf[MNL_SKBUFSZ];
-  memset(buf, 0, sizeof(buf));
-
-  struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
-  nlh->nlmsg_type = RTM_NEWROUTE;
-  nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE;
-  nlh->nlmsg_seq = next_seq();
-
-  struct rtmsg *rtm = mnl_nlmsg_put_extra_header(nlh, sizeof(*rtm));
-  rtm->rtm_family = AF_INET;
-  rtm->rtm_dst_len = 0;
-  rtm->rtm_table = RT_TABLE_MAIN;
-  rtm->rtm_protocol = RTPROT_BOOT;
-  rtm->rtm_scope = RT_SCOPE_UNIVERSE;
-  rtm->rtm_type = RTN_UNICAST;
-
-  int oif = (int)if_nametoindex(oif_name);
-  if (oif == 0)
-    return -ENODEV;
-
-  struct in_addr gw;
-  if (inet_pton(AF_INET, gw_ip, &gw) != 1)
-    return -EINVAL;
-
-  mnl_attr_put_u32(nlh, RTA_OIF, (uint32_t)oif);
-  mnl_attr_put(nlh, RTA_GATEWAY, sizeof(gw), &gw);
-
-  return mnl_ack(nl, nlh, buf, sizeof(buf));
-}
-
 // execute in ns
 int ns_exec(const int ns, const char *argv[]) {
   if (!argv || !argv[0])

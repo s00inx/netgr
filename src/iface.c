@@ -1,4 +1,5 @@
 // low level functions that are working with netlink via libmnl
+#include <linux/if_addr.h>
 #define _GNU_SOURCE
 
 // default headers
@@ -26,7 +27,7 @@
 
 uint32_t seq = 0;
 // next sequence number for netlink messages
-uint32_t next_seq() { return ++seq; }
+static uint32_t next_seq() { return ++seq; }
 
 // init socket for managing netlink
 struct mnl_socket *initmnl() {
@@ -40,7 +41,7 @@ struct mnl_socket *initmnl() {
 }
 
 // helper for adding a nested attrs to nlmsg
-struct ifinfomsg *enterifi(struct nlmsghdr *nlh) {
+static struct ifinfomsg *enterifi(struct nlmsghdr *nlh) {
   struct ifinfomsg *ifi = mnl_nlmsg_put_extra_header(nlh, sizeof(*ifi));
   ifi->ifi_family = AF_UNSPEC;
   ifi->ifi_change = 0xFFFFFFFF;
@@ -49,8 +50,8 @@ struct ifinfomsg *enterifi(struct nlmsghdr *nlh) {
 }
 
 // helper to send netlink message and check for ack
-int mnl_ack(struct mnl_socket *nl, struct nlmsghdr *nlh, char *buf,
-            const size_t buflen) {
+static int mnl_ack(struct mnl_socket *nl, struct nlmsghdr *nlh, char *buf,
+                   const size_t buflen) {
   if (mnl_socket_sendto(nl, nlh, nlh->nlmsg_len) < 0) {
     return -errno;
   }
@@ -63,39 +64,9 @@ int mnl_ack(struct mnl_socket *nl, struct nlmsghdr *nlh, char *buf,
                     NULL, NULL);
 }
 
-// set up new netns fd
-int node_apply(struct node *n) {
-  int cur = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
-  if (cur < 0) {
-    return -errno;
-  }
-
-  if (unshare(CLONE_NEWNET) < 0) {
-    close(cur);
-    return -errno;
-  }
-
-  int fd = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) {
-    setns(cur, CLONE_NEWNET);
-    close(cur);
-    return -errno;
-  }
-
-  if (setns(cur, CLONE_NEWNET) < 0) {
-    close(fd);
-    close(cur);
-    return -errno;
-  };
-
-  n->fd = fd;
-  close(cur);
-  return 0;
-}
-
 // create a pair of veth-ifaces named "in_name" and "out_name"
-int veth_pair(struct mnl_socket *nl, const char *in_name,
-              const char *out_name) {
+int if_connect(struct mnl_socket *nl, const char *in_name,
+               const char *out_name) {
   if (strlen(in_name) >= IFNAMSIZ || strlen(out_name) >= IFNAMSIZ) {
     return -EINVAL;
   }
@@ -174,8 +145,8 @@ int if_up(struct mnl_socket *nl, const char *ifname) {
 }
 
 // add ip/prefix addr to interface
-int if_add_addr(struct mnl_socket *nl, const char *ifname, const char *ip,
-                uint8_t prefix) {
+int if_add_addr(struct mnl_socket *nl, const char *ifname,
+                const struct in_addr *ip, uint8_t prefix) {
   char buf[MNL_SKBUFSZ];
   memset(buf, 0, sizeof(buf));
 
@@ -190,17 +161,74 @@ int if_add_addr(struct mnl_socket *nl, const char *ifname, const char *ip,
     return -ENODEV;
   }
 
-  struct ifaddrmsg *ifa = mnl_nlmsg_put_extra_header(nlh, sizeof(*ifa));
+  struct ifaddrmsg *ifa =
+      mnl_nlmsg_put_extra_header(nlh, sizeof(struct ifaddrmsg));
   ifa->ifa_family = AF_INET;
   ifa->ifa_prefixlen = prefix;
   ifa->ifa_index = (uint32_t)ifidx;
   ifa->ifa_scope = 0;
 
-  struct in_addr a;
-  inet_pton(AF_INET, ip, &a);
+  mnl_attr_put(nlh, IFA_LOCAL, sizeof(*ip), ip);
+  mnl_attr_put(nlh, IFA_ADDRESS, sizeof(*ip), ip);
 
-  mnl_attr_put(nlh, IFA_LOCAL, sizeof(a), &a);
-  mnl_attr_put(nlh, IFA_ADDRESS, sizeof(a), &a);
+  return mnl_ack(nl, nlh, buf, sizeof(buf));
+}
+
+// set ip 6 addr to iface in current ns
+int if_add_addr6(struct mnl_socket *nl, const char *ifname,
+                 const struct in6_addr *ip6, uint8_t prefix) {
+  char buf[MNL_SKBUFSZ];
+  memset(buf, 0, sizeof(buf));
+
+  struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
+  nlh->nlmsg_type = RTM_NEWADDR;
+  nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE |
+                     NLM_F_REPLACE; // replace if exist
+  nlh->nlmsg_seq = next_seq();
+
+  int ifidx = (int)if_nametoindex(ifname);
+  if (ifidx == 0) {
+    return -ENODEV;
+  }
+
+  struct ifaddrmsg *ifa =
+      mnl_nlmsg_put_extra_header(nlh, sizeof(struct ifaddrmsg));
+  ifa->ifa_family = AF_INET6;
+  ifa->ifa_prefixlen = prefix;
+  ifa->ifa_index = (uint32_t)ifidx;
+  ifa->ifa_scope = 0;
+
+  mnl_attr_put(nlh, IFA_LOCAL, sizeof(*ip6), ip6);
+  mnl_attr_put(nlh, IFA_ADDRESS, sizeof(*ip6), ip6);
+
+  return mnl_ack(nl, nlh, buf, sizeof(buf));
+}
+
+// add default gateway
+int if_set_gw(struct mnl_socket *nl, const char *oif_name,
+              const struct in_addr *gw) {
+  char buf[MNL_SKBUFSZ];
+  memset(buf, 0, sizeof(buf));
+
+  struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
+  nlh->nlmsg_type = RTM_NEWROUTE;
+  nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_REPLACE;
+  nlh->nlmsg_seq = next_seq();
+
+  struct rtmsg *rtm = mnl_nlmsg_put_extra_header(nlh, sizeof(*rtm));
+  rtm->rtm_family = AF_INET;
+  rtm->rtm_dst_len = 0;
+  rtm->rtm_table = RT_TABLE_MAIN;
+  rtm->rtm_protocol = RTPROT_BOOT;
+  rtm->rtm_scope = RT_SCOPE_UNIVERSE;
+  rtm->rtm_type = RTN_UNICAST;
+
+  int oif = (int)if_nametoindex(oif_name);
+  if (oif == 0)
+    return -ENODEV;
+
+  mnl_attr_put_u32(nlh, RTA_OIF, (uint32_t)oif);
+  mnl_attr_put(nlh, RTA_GATEWAY, sizeof(*gw), gw);
 
   return mnl_ack(nl, nlh, buf, sizeof(buf));
 }

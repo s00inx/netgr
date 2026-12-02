@@ -1,8 +1,11 @@
 #include "ns.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <libmnl/libmnl.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -20,6 +23,7 @@ int node_enterif(struct node *n, struct iface *iface) {
 
 int main(void) {
   int f;
+  struct in_addr a;
 
   // init socket
   struct mnl_socket *main = initmnl();
@@ -61,8 +65,8 @@ int main(void) {
 
   // 2. apply this to kernel
   // create our links
-  veth_pair(main, r_in.name, i0.name);
-  veth_pair(main, r_out.name, i1.name);
+  if_connect(main, r_in.name, i0.name);
+  if_connect(main, r_out.name, i1.name);
 
   // move link ends to nodes
   if_moveto(main, i0.name, n.fd);
@@ -78,7 +82,9 @@ int main(void) {
   // client
   f = ns_enter(n.fd);
   struct mnl_socket *nl = initmnl();
-  if (if_add_addr(nl, i0.name, "10.0.0.1", 24) < 0) {
+
+  inet_pton(AF_INET, "10.0.0.1", &a);
+  if (if_add_addr(nl, i0.name, &a, 24) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -96,7 +102,8 @@ int main(void) {
     return -1;
   }
 
-  if (ns_add_default_route(nl, i0.name, "10.0.0.254") < 0) {
+  inet_pton(AF_INET, "10.0.0.254", &a);
+  if (if_set_gw(nl, i0.name, &a) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -109,7 +116,9 @@ int main(void) {
   // router
   f = ns_enter(r.fd);
   nl = initmnl();
-  if (if_add_addr(nl, r_in.name, "10.0.0.254", 24) < 0) {
+
+  inet_pton(AF_INET, "10.0.0.254", &a);
+  if (if_add_addr(nl, r_in.name, &a, 24) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -127,7 +136,8 @@ int main(void) {
     return -1;
   }
 
-  if (if_add_addr(nl, r_out.name, "10.0.2.254", 24) < 0) {
+  inet_pton(AF_INET, "10.0.2.254", &a);
+  if (if_add_addr(nl, r_in.name, &a, 24) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -153,7 +163,9 @@ int main(void) {
   // server
   f = ns_enter(m.fd);
   nl = initmnl();
-  if (if_add_addr(nl, i1.name, "10.0.2.1", 24) < 0) {
+
+  inet_pton(AF_INET, "10.0.2.1", &a);
+  if (if_add_addr(nl, i1.name, &a, 24) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -171,7 +183,8 @@ int main(void) {
     return -1;
   }
 
-  if (ns_add_default_route(nl, i1.name, "10.0.2.254") < 0) {
+  inet_pton(AF_INET, "10.0.2.254", &a);
+  if (if_set_gw(nl, i1.name, &a) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;

@@ -3,6 +3,7 @@
 // shared header for all .c , will be splitted into internal/external soon
 
 #include <net/if.h>
+#include <netinet/in.h>
 #include <stdint.h>
 
 #include <libmnl/libmnl.h>
@@ -22,15 +23,20 @@ struct node {
 
 struct iface {
   char name[IFNAMSIZ];
-  uint32_t ip; // ip in network byte order
-  uint8_t prefix;
+  struct in_addr ip; // ip in network byte order
+  struct in6_addr ip6;
 
-  int ns; // where is iface
+  uint8_t prefix;
+  uint8_t prefix6;
+
+  struct iface *gw; // gateway interface
+  // egress/ingress tc
+
+  int ns; // where is iface; basically node fd
 };
 
 // tc netem parameters for exact link
 struct link_qdisc {
-  int root; // for manage qdisc hierarchy ; soon
   // netem
   int delay;
   int jitter;
@@ -48,33 +54,36 @@ struct link_qdisc {
 struct mnl_socket *initmnl();
 int node_apply(struct node *n);
 
-int ns_enter(int to);
-int ns_exit(int to);
 int sysctl_write(const char *to, const char *buf);
-int ns_add_default_route(struct mnl_socket *nl, const char *oif_name,
-                         const char *gw_ip);
 
-int veth_pair(struct mnl_socket *nl, const char *in_name, const char *out_name);
-
+// iface.c
 int if_moveto(struct mnl_socket *nl, const char *ifname, int ns);
 int if_up(struct mnl_socket *nl, const char *ifname);
-int if_add_addr(struct mnl_socket *nl, const char *ifname, const char *ip,
-                uint8_t prefix);
+int if_add_addr(struct mnl_socket *nl, const char *ifname,
+                const struct in_addr *ip, uint8_t prefix);
+int if_add_addr6(struct mnl_socket *nl, const char *ifname,
+                 const struct in6_addr *ip6, uint8_t prefix);
+int if_set_gw(struct mnl_socket *nl, const char *oif_name,
+              const struct in_addr *gw);
+int if_connect(struct mnl_socket *nl, const char *in_name,
+               const char *out_name);
 
+// ns.c
+int ns_enter(int to);
+int ns_exit(int to);
 int ns_exec(const int ns, const char *argv[]);
 int ns_exec_str(int ns, const char *cmdline);
 int do_ping(const int fd, const char *toip);
 int do_traceroute(const int fd, const char *toip);
 
-int mnl_ack(struct mnl_socket *nl, struct nlmsghdr *nlh, char *buf,
-            const size_t buflen);
-struct ifinfomsg *enterifi(struct nlmsghdr *nlh);
-
-extern uint32_t seq;
-uint32_t next_seq();
-
+// link.c
 int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
                    uint8_t replace, const int parent, const int classid,
                    const int handle);
 int link_set_tbf(int ns, const char *ifname, struct link_qdisc *q,
                  const int handle);
+int link_htb_class(int ns, const char *ifname, int htb_handle, int classid,
+                   int rate_kb, int ceil_kb);
+int link_htb_filter(int ns, const char *ifname, int htb_handle, int classid,
+                    int prio, const char *match, const char *v);
+int link_set_htb(int ns, const char *ifname, int handle);
