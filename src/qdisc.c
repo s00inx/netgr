@@ -6,6 +6,9 @@
 
 // note tbf.latency >= netem.delay -> drop
 
+// link_* funcs works ONLY in current ns
+// use ns_enter/exit to execute in different ns
+
 // configure netem to link via link_set_netem func
 // to set netem user should describe netem in struct link_netem
 // then apply this to kernel by link_set_netem function
@@ -14,46 +17,37 @@
 // tbf->netem hierarchy
 
 // set htb for iface / allows to set many classes with own queues/netems
-int link_set_htb(int ns, const char *ifname, int handle) {
+int link_set_htb(const char *ifname, int handle, int def) {
   char cmd[256];
-
-  // htb is only root so we need to delete old qdiscs on iface and set new
-  // snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s root", ifname);
-  // if (ns_exec_str(ns, cmd) < 0) {
-  //   return -1;
-  // }
-
   snprintf(cmd, sizeof(cmd),
-           "tc qdisc add dev %s root handle %d: htb default 10", ifname,
-           handle);
+           "tc qdisc add dev %s root handle %d: htb default %d", ifname, handle,
+           def);
 
   fprintf(stderr, "%s\n", cmd);
-  return ns_exec_str(ns, cmd);
+  return exec_in_str(cmd);
 }
 
 // create htb class for qdisc, it is necessary when htb is used
-int link_htb_class(int ns, const char *ifname, int htb_handle, int classid,
-                   int rate_kb, int ceil_kb) {
+int link_htb_class(const char *ifname, int htb_handle, int classid, int rate_kb,
+                   int ceil_kb) {
   char cmd[256];
   snprintf(cmd, sizeof(cmd),
-           "tc class add dev %s parent %d:1 classid %d:%d htb rate %dkbit ceil "
+           "tc class add dev %s parent %d: classid %d:%d htb rate %dkbit ceil "
            "%dkbit",
            ifname, htb_handle, htb_handle, classid, rate_kb, ceil_kb);
 
   fprintf(stderr, "%s\n", cmd);
-  return ns_exec_str(ns, cmd);
+  return exec_in_str(cmd);
 }
 
 // apply filter to htb
-int link_htb_filter(int ns, const char *ifname, int htb_handle, int classid,
-                    int prio, const char *match, const char *v) {
+int link_htb_filter(const char *ifname, int htb_handle, int classid, int prio,
+                    const char *match, const char *v) {
   char *mask;
   if (strcmp(match, "sport") == 0 || strcmp(match, "dport") == 0) {
     mask = "0xffff";
-  } else if (strcmp(match, "src") == 0 || strcmp(match, "dst") == 0) {
-    mask = "0xff";
   } else {
-    mask = "";
+    mask = NULL;
   }
 
   char cmd[256];
@@ -70,11 +64,7 @@ int link_htb_filter(int ns, const char *ifname, int htb_handle, int classid,
   }
 
   fprintf(stderr, "%s\n", cmd);
-  return ns_exec_str(ns, cmd);
-}
-
-int link_htb_default(int ns, const char *ifname, int htb_handle, int def) {
-  return 0;
+  return exec_in_str(cmd);
 }
 
 // set current netem parameters to link via link ifname
@@ -82,7 +72,7 @@ int link_htb_default(int ns, const char *ifname, int htb_handle, int def) {
 //  qdiscs, if netem is "root" qdisc (no tbf on iface), 0 should be passed to
 //  parent, for tbf only class is :1 so for tbf only 1 should be passed to
 //  classid; htb and classes will be added soon
-int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
+int link_set_netem(const char *ifname, const struct link_qdisc *p,
                    uint8_t replace, const int parent, const int classid,
                    const int handle) {
   // handle qisc order properly before building command
@@ -101,16 +91,6 @@ int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
   }
 
   char cmd[256];
-  // if (replace > 0) {
-  //   int n = snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s %s", ifname,
-  //   hie); if (n < 0 || (size_t)n >= sizeof(cmd)) {
-  //     return -ENAMETOOLONG;
-  //   }
-  //   if (ns_exec_str(ns, cmd) < 0) {
-  //     return -EINVAL;
-  //   }
-  // }
-
   // delete netem for link
   if (p == NULL) {
     return 0;
@@ -178,7 +158,7 @@ int link_set_netem(int ns, const char *ifname, const struct link_qdisc *p,
   }
 
   fprintf(stderr, "%s\n", cmd);
-  return ns_exec_str(ns, cmd);
+  return exec_in_str(cmd);
 }
 
 enum link_cond { LC_NONE, LC_WIFI, LC_LTE, LC_3G, LC_SATTELITE };
@@ -186,8 +166,7 @@ enum link_cond { LC_NONE, LC_WIFI, LC_LTE, LC_3G, LC_SATTELITE };
 // set bandwith in kilobits to link
 // note: there is only 1 qdisc that can exist on interface so we need to compose
 // netem and tbf, no struct for it, just int, handle is class id for tbf
-int link_set_tbf(int ns, const char *ifname, struct link_qdisc *q,
-                 const int handle) {
+int link_set_tbf(const char *ifname, struct link_qdisc *q, const int handle) {
   char hie[64] = {0};
   if (handle < 0) {
     return -EINVAL;
@@ -210,5 +189,5 @@ int link_set_tbf(int ns, const char *ifname, struct link_qdisc *q,
            ifname, hie, q->rate_kb, q->burst_kb);
 
   fprintf(stderr, "%s\n", cmd);
-  return ns_exec_str(ns, cmd);
+  return exec_in_str(cmd);
 }

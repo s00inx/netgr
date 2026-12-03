@@ -60,8 +60,8 @@ int main(void) {
 
   node_enterif(&n, &i0);
   node_enterif(&m, &i1);
-  node_enterif(&n, &r_in);
-  node_enterif(&n, &r_out);
+  node_enterif(&r, &r_in);
+  node_enterif(&r, &r_out);
 
   // 2. apply this to kernel
   // create our links
@@ -96,16 +96,38 @@ int main(void) {
     return -1;
   }
 
-  if (if_up(nl, "lo") < 0) {
+  inet_pton(AF_INET, "10.0.0.254", &a);
+  if (if_set_gw(nl, i0.name, &a) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
   }
 
-  inet_pton(AF_INET, "10.0.0.254", &a);
-  if (if_set_gw(nl, i0.name, &a) < 0) {
-    mnl_socket_close(nl);
-    ns_exit(f);
+  int root = 1;
+  if (link_set_htb(i0.name, root, 10) < 0) {
+    printf("set htb: %s", strerror(-errno));
+    return -1;
+  }
+  if (link_htb_class(i0.name, root, 10, 5000, 100000) < 0) {
+    printf("set htb class: %s", strerror(-errno));
+    return -1;
+  }
+  if (link_htb_class(i0.name, root, 20, 500, 1000) < 0) {
+    printf("set_htb_class: %s", strerror(-errno));
+    return -1;
+  };
+
+  if (link_htb_filter(i0.name, root, 10, 1, "dport", "80") < 0) {
+    return -1;
+  }
+
+  link_htb_filter(i0.name, root, 20, 1, "dport", "443");
+
+  struct link_qdisc p = {
+      .delay = 20,
+      .jitter = 5,
+  };
+  if (link_set_netem(i0.name, &p, 1, 1, 10, 2) < 0) {
     return -1;
   }
 
@@ -130,14 +152,8 @@ int main(void) {
     return -1;
   }
 
-  if (if_up(nl, "lo") < 0) {
-    mnl_socket_close(nl);
-    ns_exit(f);
-    return -1;
-  }
-
   inet_pton(AF_INET, "10.0.2.254", &a);
-  if (if_add_addr(nl, r_in.name, &a, 24) < 0) {
+  if (if_add_addr(nl, r_out.name, &a, 24) < 0) {
     mnl_socket_close(nl);
     ns_exit(f);
     return -1;
@@ -177,12 +193,6 @@ int main(void) {
     return -1;
   }
 
-  if (if_up(nl, "lo") < 0) {
-    mnl_socket_close(nl);
-    ns_exit(f);
-    return -1;
-  }
-
   inet_pton(AF_INET, "10.0.2.254", &a);
   if (if_set_gw(nl, i1.name, &a) < 0) {
     mnl_socket_close(nl);
@@ -194,41 +204,6 @@ int main(void) {
 
   mnl_socket_close(nl);
   ns_exit(f);
-
-  int root = 1;
-  if (link_set_htb(n.fd, i0.name, root) < 0) {
-    printf("%s", strerror(-errno));
-    return -1;
-  }
-
-  if (link_htb_class(n.fd, i0.name, root, 10, 5000, 100000) < 0) {
-    printf("%s", strerror(-errno));
-    return -1;
-  }
-
-  if (link_htb_class(n.fd, i0.name, root, 20, 500, 1000) < 0) {
-    printf("%s", strerror(-errno));
-    return -1;
-  };
-
-  int ret = link_htb_filter(n.fd, i0.name, root, 10, 1, "dport", "443");
-  if (ret < 0) {
-    printf("%s\n", strerror(-errno));
-    return -1;
-  }
-  ret = link_htb_filter(n.fd, i0.name, root, 20, 1, "dport", "80");
-  if (ret < 0) {
-    printf("%s\n", strerror(-errno));
-    return -1;
-  }
-
-  struct link_qdisc p = {
-      .delay = 20,
-      .jitter = 5,
-  };
-
-  link_set_netem(n.fd, i0.name, &p, 1, root, 10, 100);
-  link_set_netem(n.fd, i0.name, &p, 1, root, 20, 400);
 
   pid_t pid = getpid();
   printf("started. pid = %d\n", pid);

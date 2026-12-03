@@ -1,3 +1,4 @@
+#include <asm-generic/errno-base.h>
 #define _GNU_SOURCE
 
 #include "ns.h"
@@ -30,6 +31,66 @@ int sysctl_write(const char *to, const char *buf) {
 
   close(fd);
   return 0;
+}
+
+// execute in current ns
+int exec_in(const char *argv[]) {
+  if (!argv || !argv[0]) {
+    return -EINVAL;
+  }
+
+  pid_t p = fork();
+  if (p < 0)
+    return -errno;
+
+  if (p == 0) {
+    execvp(argv[0], (char *const *)argv);
+    perror("ns_exec: execvp");
+    _exit(127);
+  }
+
+  int st;
+  if (waitpid(p, &st, 0) < 0)
+    return -errno;
+
+  if (!WIFEXITED(st))
+    return -ECHILD;
+
+  int code = WEXITSTATUS(st);
+  if (code == 127)
+    return -ENOENT; // exec fail
+  return code;
+}
+
+// execute cmdline in current ns
+int exec_in_str(char *cmdline) {
+  if (!cmdline) {
+    return -EINVAL;
+  }
+
+  char *buf = strdup(cmdline); // strtok modifies buf
+  if (!buf) {
+    return -1;
+  }
+
+  const char *argv[64];
+  int n_arg = 0;
+  char *s = NULL;
+
+  char *tok = strtok_r(buf, " \t\n", &s);
+  while (tok && n_arg < 63) {
+    argv[n_arg++] = tok;
+    tok = strtok_r(NULL, " \t\n", &s);
+  }
+  argv[n_arg] = NULL;
+
+  if (n_arg == 0) {
+    free(buf);
+    return -EINVAL;
+  }
+  int ret = exec_in(argv);
+  free(buf);
+  return ret;
 }
 
 // execute in ns

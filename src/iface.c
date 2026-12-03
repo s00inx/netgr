@@ -1,5 +1,4 @@
 // low level functions that are working with netlink via libmnl
-#include <linux/if_addr.h>
 #define _GNU_SOURCE
 
 // default headers
@@ -25,7 +24,7 @@
 // my headers
 #include "ns.h"
 
-uint32_t seq = 0;
+static uint32_t seq = 0;
 // next sequence number for netlink messages
 static uint32_t next_seq() { return ++seq; }
 
