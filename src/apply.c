@@ -36,4 +36,36 @@ int node_apply(struct node *n) {
   return 0;
 }
 
-int iface_apply(struct iface *i) {}
+int link_qos_apply(const char *ifname, struct link_qos *qos) {
+  int root = link_set_htb(ifname, qos->def);
+  int r, i;
+
+  // configure classes
+  for (i = 0; i < qos->nc; i++) {
+    r = link_htb_class(ifname, root, qos->c[i].rate_kb, qos->c[i].ceil_kb);
+    if (r < 0) {
+      return r;
+    }
+    qos->c[i].id = r;
+
+    if (qos->c[i].qdisc_on) {
+      r = link_set_netem(ifname, &(qos->c[i].qdisc), 0, root, qos->c[i].id);
+      if (r < 0) {
+        return r;
+      }
+    }
+  }
+
+  // configure filters
+  for (i = 0; i < qos->nf; i++) {
+    struct link_filter *f = &(qos->f[i]);
+    r = link_htb_filter(ifname, root, f->classid, f->prio, f->match, f->val);
+    if (r < 0) {
+      return r;
+    }
+
+    f->parent = root;
+  }
+
+  return 0;
+}
