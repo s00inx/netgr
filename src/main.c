@@ -103,16 +103,16 @@ int main(void) {
     return -1;
   }
 
-  int root = 1;
-  if (link_set_htb(i0.name, root, 10) < 0) {
+  int root = link_set_htb(i0.name, 10);
+  if (root < 0) {
     printf("set htb: %s", strerror(-errno));
     return -1;
   }
-  if (link_htb_class(i0.name, root, 10, 5000, 100000) < 0) {
+  if (link_htb_class(i0.name, root, 5000, 100000) < 0) {
     printf("set htb class: %s", strerror(-errno));
     return -1;
   }
-  if (link_htb_class(i0.name, root, 20, 500, 1000) < 0) {
+  if (link_htb_class(i0.name, root, 500, 1000) < 0) {
     printf("set_htb_class: %s", strerror(-errno));
     return -1;
   };
@@ -122,14 +122,6 @@ int main(void) {
   }
 
   link_htb_filter(i0.name, root, 20, 1, "dport", "443");
-
-  struct link_qdisc p = {
-      .delay = 20,
-      .jitter = 5,
-  };
-  if (link_set_netem(i0.name, &p, 1, 1, 10, 2) < 0) {
-    return -1;
-  }
 
   printf("client: created fd = %d\n", n.fd);
   mnl_socket_close(nl);

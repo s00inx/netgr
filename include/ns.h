@@ -61,8 +61,10 @@ struct link_qdisc {
   int latency;
 };
 
+// class for qos hierarchy
 struct link_class {
   int id;
+  char *name;
   int rate_kb;
   int ceil_kb;
 
