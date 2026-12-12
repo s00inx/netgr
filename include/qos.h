@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+// structs for qdisc: root and child, child is classless qdiscs (like netem, tbf
+// etc) root is htb this is only classful qdiscs, it can be not root but i did
+// it for naming convenience
+
 // kind of child (classless) queueing discipline in iface
 enum qdisc_kind {
   QDISC_NETEM,
@@ -10,67 +14,74 @@ enum qdisc_kind {
   // ...
 };
 
-// unified class for classless qdisc params for exact class/iface
-struct cl_qdisc {
+// params for netem (child)
+struct qd_netem {
+  // netem
+  int delay;
+  int jitter;
+  int limit;
+  float loss;
+  float duplicate;
+  float corrupt;
+};
+
+// params for tbf (child, use on iface)
+struct qd_tbf {
+  // tbf
+  int rate_kb;
+  int burst_kb;
+  int latency;
+};
+
+// unified class for classless qdiscs params for exact class/iface
+struct child_qdisc {
+  int parent, classid, handle;
   enum qdisc_kind kind;
   union {
-    struct link_netem {
-      // netem
-      int delay;
-      int jitter;
-      int limit;
-      float loss;
-      float duplicate;
-      float corrupt;
-    } netem;
+    struct qd_netem *netem;
+    struct qd_tbf *tbf;
 
-    struct link_tbf {
-      // tbf
-      int rate_kb;
-      int burst_kb;
-      int latency;
-    } tbf;
+    // ...
   };
 };
 
+// wrapper for "tc class ..."
 struct qos_class {
-  int id;
-  char *name;
-  int rate_kb;
-  int ceil_kb;
+  int parent, classid;
+  const char *name; // name only in program for ux
+  int rate_kb, ceil_kb;
 
-  struct link_qdisc *qdisc;
-  uint8_t qdisc_on;
+  struct child_qdisc *qdisc;
+  uint8_t child_on;
 };
+
+// wrapper for "tc filter ..."
 struct qos_filter {
-  int parent;
-  int classid;
+  int parent, classid;
   int prio;
 
-  char *match;
-  char *val;
+  const char *match, *val;
 };
 
-// qos for ingress/egress traffic for iface
-// htb based, if htb isn't needed use link_qdisc directly
-struct link_qos {
-  int handle;
-  int def;
+// qos main struct for ingress/egress for iface
+// htb based, if htb isn't needed use child_qdisc directly
+struct qos_root {
+  int handle, default_class;
 
-  struct link_class *c;
-  int nc;
+  struct qos_class cl[16];
+  int n_cl;
 
-  struct link_filter *f;
-  int nf;
+  struct qos_filter fi[32];
+  int n_fi;
 };
 
-// qdisc.c
-// for setting up qdiscs on ifaces which is linked (ifname, ...)
-int link_set_netem(const char *ifname, const struct link_qdisc *p,
-                   uint8_t replace, const int parent, const int classid);
-int link_set_tbf(const char *ifname, struct link_qdisc *q, const int handle);
-int link_htb_class(const char *ifname, int htb_handle, int rate_kb,
-                   int ceil_kb);
-int link_htb_filter(const char *ifname, int htb_handle, int classid, int prio,
-                    const char *match, const char *v);
-int link_set_htb(const char *ifname, int def);
+// for setting up qdiscs on ifaces which is linked (ifname, CONST params ...)
+int link_set_netem(const char *ifname, const struct child_qdisc *cq);
+
+int link_set_tbf(const char *ifname, const struct child_qdisc *cq);
+
+int link_htb_class(const char *ifname, const struct qos_class *c);
+
+int link_htb_filter(const char *ifname, const struct qos_filter *f);
+
+int link_set_htb(const char *ifname, const struct qos_root *r);

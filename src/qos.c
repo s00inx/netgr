@@ -1,8 +1,11 @@
-#include "ns.h"
+#include "qos.h"
+#include "main.h"
 
 #include <asm-generic/errno.h>
 #include <stdio.h>
 #include <string.h>
+
+// TODO: make proper rollbacks, error handling and resource cleaning
 
 // note tbf.latency >= netem.delay -> drop
 
@@ -16,58 +19,34 @@
 // qdisc and making new based on link_netem, for netem + tbf on 1 iface i use
 // tbf->netem hierarchy
 
-static int hhandle = 0;
-static int auto_handle() { return ++hhandle; }
-
-static int class_id = 0;
-static int auto_classid() {
-  class_id += 10;
-  return class_id;
-}
-
 // set htb for iface / allows to set many classes with own queues/netems
-// returns handle for htb (root)
-int link_set_htb(const char *ifname, int def) {
+int link_set_htb(const char *ifname, const struct qos_root *r) {
   char cmd[256];
-  int h = auto_handle();
   snprintf(cmd, sizeof(cmd),
-           "tc qdisc add dev %s root handle %d: htb default %d", ifname, h,
-           def);
+           "tc qdisc add dev %s root handle %d: htb default %d", ifname,
+           r->handle, r->default_class);
 
-  fprintf(stderr, "%s\n", cmd);
-  int r = exec_in_str(cmd);
-  if (r < 0) {
-    return r;
-  }
-
-  return h;
+  // fprintf(stderr, "%s\n", cmd);
+  return exec_in_str(cmd);
 }
 
 // create htb class for qdisc, it is necessary when htb is used
 // returns class_id
-int link_htb_class(const char *ifname, int htb_handle, int rate_kb,
-                   int ceil_kb) {
+int link_htb_class(const char *ifname, const struct qos_class *c) {
   char cmd[256];
-  int c = auto_classid();
   snprintf(cmd, sizeof(cmd),
            "tc class add dev %s parent %d: classid %d:%d htb rate %dkbit ceil "
            "%dkbit",
-           ifname, htb_handle, htb_handle, c, rate_kb, ceil_kb);
+           ifname, c->parent, c->parent, c->classid, c->rate_kb, c->ceil_kb);
 
-  fprintf(stderr, "%s\n", cmd);
-  int r = exec_in_str(cmd);
-  if (r < 0) {
-    return r;
-  }
-
-  return c;
+  // fprintf(stderr, "%s\n", cmd);
+  return exec_in_str(cmd);
 }
 
 // apply filter to htb
-int link_htb_filter(const char *ifname, int htb_handle, int classid, int prio,
-                    const char *match, const char *v) {
+int link_htb_filter(const char *ifname, const struct qos_filter *f) {
   const char *mask;
-  if (strcmp(match, "sport") == 0 || strcmp(match, "dport") == 0) {
+  if (strcmp(f->match, "sport") == 0 || strcmp(f->match, "dport") == 0) {
     mask = "0xffff";
   } else {
     mask = NULL;
@@ -78,42 +57,37 @@ int link_htb_filter(const char *ifname, int htb_handle, int classid, int prio,
     snprintf(cmd, sizeof(cmd),
              "tc filter add dev %s parent %d: protocol ip prio %d "
              "u32 match ip %s %s %s flowid %d:%d",
-             ifname, htb_handle, prio, match, v, mask, htb_handle, classid);
+             ifname, f->parent, f->prio, f->match, f->val, mask, f->parent,
+             f->classid);
   } else {
     snprintf(cmd, sizeof(cmd),
              "tc filter add dev %s parent %d: protocol ip prio %d "
              "u32 match ip %s %s flowid %d:%d",
-             ifname, htb_handle, prio, match, v, htb_handle, classid);
+             ifname, f->parent, f->prio, f->match, f->val, f->parent,
+             f->classid);
   }
 
-  fprintf(stderr, "%s\n", cmd);
+  // fprintf(stderr, "%s\n", cmd);
   return exec_in_str(cmd);
 }
 
 // set current netem parameters to link via link ifname
-//  netem is classless so only parent <parent:classid> can be passed, no child
-//  qdiscs, if netem is "root" qdisc (no tbf on iface), 0 should be passed to
-//  parent, for tbf only class is :1 so for tbf only 1 should be passed to
-//  classid; htb and classes will be added soon
-int link_set_netem(const char *ifname, const struct link_qdisc *p,
-                   uint8_t replace, const int parent, const int classid) {
+// can be root or child (if parent is 0)
+int link_set_netem(const char *ifname, const struct child_qdisc *cq) {
+  // todo: secure union checks and deletion
+
   // handle qisc order properly before building command
   char hie[64];
-  int h = auto_handle();
-  if (parent < 0) {
+  if (cq->parent < 0) {
     return -EINVAL;
-  } else if (parent == 0) {
+  } else if (cq->parent == 0) {
     snprintf(hie, sizeof(hie), "root");
   } else {
-    snprintf(hie, sizeof(hie), "parent %d:%d handle %d:", parent, classid, h);
+    snprintf(hie, sizeof(hie), "parent %d:%d handle %d:", cq->parent,
+             cq->classid, cq->handle);
   }
 
   char cmd[256];
-  // delete netem for link
-  if (p == NULL) {
-    return 0;
-  }
-
   size_t off = 0;
   int n = snprintf(cmd + off, sizeof(cmd) - off, "tc qdisc add dev %s %s netem",
                    ifname, hie);
@@ -123,15 +97,15 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   off += (size_t)n;
 
   // delay + jitter
-  if (p->delay > 0 || p->jitter > 0) {
-    n = snprintf(cmd + off, sizeof(cmd) - off, " delay %dms", p->delay);
+  if (cq->netem->delay > 0 || cq->netem->jitter > 0) {
+    n = snprintf(cmd + off, sizeof(cmd) - off, " delay %dms", cq->netem->delay);
     if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
       return -ENAMETOOLONG;
     }
     off += (size_t)n;
 
-    if (p->jitter > 0) {
-      n = snprintf(cmd + off, sizeof(cmd) - off, " %dms", p->jitter);
+    if (cq->netem->jitter > 0) {
+      n = snprintf(cmd + off, sizeof(cmd) - off, " %dms", cq->netem->jitter);
       if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
         return -ENAMETOOLONG;
       }
@@ -140,8 +114,8 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   }
 
   // loss — %
-  if (p->loss > 0.0f) {
-    n = snprintf(cmd + off, sizeof(cmd) - off, " loss %g%%", p->loss);
+  if (cq->netem->loss > 0.0f) {
+    n = snprintf(cmd + off, sizeof(cmd) - off, " loss %g%%", cq->netem->loss);
     if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
       return -ENAMETOOLONG;
     }
@@ -149,8 +123,9 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   }
 
   // duplicate — %
-  if (p->duplicate > 0.0f) {
-    n = snprintf(cmd + off, sizeof(cmd) - off, " duplicate %g%%", p->duplicate);
+  if (cq->netem->duplicate > 0.0f) {
+    n = snprintf(cmd + off, sizeof(cmd) - off, " duplicate %g%%",
+                 cq->netem->duplicate);
     if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
       return -ENAMETOOLONG;
     }
@@ -158,8 +133,9 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   }
 
   // corrupt — %
-  if (p->corrupt > 0.0f) {
-    n = snprintf(cmd + off, sizeof(cmd) - off, " corrupt %g%%", p->corrupt);
+  if (cq->netem->corrupt > 0.0f) {
+    n = snprintf(cmd + off, sizeof(cmd) - off, " corrupt %g%%",
+                 cq->netem->corrupt);
     if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
       return -ENAMETOOLONG;
     }
@@ -167,8 +143,8 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   }
 
   // limit
-  if (p->limit > 0) {
-    n = snprintf(cmd + off, sizeof(cmd) - off, " limit %d", p->limit);
+  if (cq->netem->limit > 0) {
+    n = snprintf(cmd + off, sizeof(cmd) - off, " limit %d", cq->netem->limit);
     if (n < 0 || (size_t)n >= sizeof(cmd) - off) {
       return -ENAMETOOLONG;
     }
@@ -176,41 +152,38 @@ int link_set_netem(const char *ifname, const struct link_qdisc *p,
   }
 
   fprintf(stderr, "%s\n", cmd);
-  int r = exec_in_str(cmd);
-  if (r < 0) {
-    return r;
-  }
-
-  return h;
+  return exec_in_str(cmd);
 }
-
-enum link_cond { LC_NONE, LC_WIFI, LC_LTE, LC_3G, LC_SATTELITE };
 
 // set bandwith in kilobits to link
 // note: there is only 1 qdisc that can exist on interface so we need to compose
 // netem and tbf, no struct for it, just int, handle is class id for tbf
-int link_set_tbf(const char *ifname, struct link_qdisc *q, const int handle) {
-  char hie[64] = {0};
-  if (handle < 0) {
-    return -EINVAL;
-  } else if (handle == 0) {
-    snprintf(hie, sizeof(hie), "root");
-  } else {
-    snprintf(hie, sizeof(hie), "root handle %d:", handle);
-  }
+// int link_set_tbf(const char *ifname, struct link_qdisc *q, const int handle)
+// {
+//   char hie[64] = {0};
+//   if (handle < 0) {
+//     return -EINVAL;
+//   } else if (handle == 0) {
+//     snprintf(hie, sizeof(hie), "root");
+//   } else {
+//     snprintf(hie, sizeof(hie), "root handle %d:", handle);
+//   }
+//
+//   if (q->burst_kb == 0) {
+//     q->burst_kb = q->rate_kb / 8 / 100;
+//     if (q->burst_kb < 32) {
+//       q->burst_kb = 32;
+//     }
+//   }
+//
+//   char cmd[256];
+//   snprintf(cmd, sizeof(cmd),
+//            "tc qdisc add dev %s %s tbf rate %dkbit burst %dkbit latency
+//            400ms", ifname, hie, q->rate_kb, q->burst_kb);
+//
+//   fprintf(stderr, "%s\n", cmd);
+//   return exec_in_str(cmd);
+// }
 
-  if (q->burst_kb == 0) {
-    q->burst_kb = q->rate_kb / 8 / 100;
-    if (q->burst_kb < 32) {
-      q->burst_kb = 32;
-    }
-  }
-
-  char cmd[256];
-  snprintf(cmd, sizeof(cmd),
-           "tc qdisc add dev %s %s tbf rate %dkbit burst %dkbit latency 400ms",
-           ifname, hie, q->rate_kb, q->burst_kb);
-
-  fprintf(stderr, "%s\n", cmd);
-  return exec_in_str(cmd);
-}
+// set classless (child) qdisc for root
+// int link_set_child() {}

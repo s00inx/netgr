@@ -2,6 +2,7 @@
 
 // shared header for all .c , will be splitted into internal/external soon
 
+#include "qos.h"
 #include <net/if.h>
 #include <netinet/in.h>
 #include <stdint.h>
@@ -47,6 +48,7 @@ struct iface {
 struct mnl_socket *initmnl();
 // apply.c
 int node_apply(struct node *n);
+int link_qos_apply(const char *ifname, const struct qos_root *qr);
 
 // iface.c
 // netlink functions with exact interfaces (mnl_socket, iface name, ...)
