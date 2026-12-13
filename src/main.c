@@ -1,4 +1,5 @@
-#include "ns.h"
+#include "main.h"
+#include "qos.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <libmnl/libmnl.h>
@@ -19,6 +20,16 @@ int node_enterif(struct node *n, struct iface *iface) {
   n->n_if++;
 
   return 0;
+}
+
+// temp, static
+static int h = 1;
+static int handle(void) { return ++h; }
+
+static int ci = 0;
+static int cid(void) {
+  ci += 10;
+  return ci;
 }
 
 int main(void) {
@@ -103,25 +114,53 @@ int main(void) {
     return -1;
   }
 
-  int root = link_set_htb(i0.name, 10);
-  if (root < 0) {
-    printf("set htb: %s", strerror(-errno));
-    return -1;
-  }
-  if (link_htb_class(i0.name, root, 5000, 100000) < 0) {
-    printf("set htb class: %s", strerror(-errno));
-    return -1;
-  }
-  if (link_htb_class(i0.name, root, 500, 1000) < 0) {
-    printf("set_htb_class: %s", strerror(-errno));
-    return -1;
+  // declare classes -> filters -> child qdiscs -> root with all that
+  struct qos_class imp = {
+      .name = "important",
+      .classid = cid(),
+      .rate_kb = 1000,
+      .ceil_kb = 10000,
   };
 
-  if (link_htb_filter(i0.name, root, 10, 1, "dport", "80") < 0) {
+  struct qos_class trash = {
+      .name = "trash",
+      .classid = cid(),
+      .rate_kb = 100,
+      .ceil_kb = 1000,
+  };
+
+  struct qos_filter imf = {
+      .c = &imp, .prio = 1, .match = "dport", .val = "443"};
+
+  struct qos_filter tf = {
+      .c = &trash, .prio = 1, .match = "dport", .val = "5432"};
+
+  struct qd_netem qn = {
+      .delay = 20,
+      .corrupt = 5,
+  };
+
+  struct child_qdisc cq = {
+      .classid = imp.classid,
+      .handle = handle(),
+      .netem = &qn,
+  };
+  imp.qdisc = &cq;
+  imp.child_on = 1;
+
+  struct qos_root qr = {0};
+
+  qr.cl[qr.n_cl++] = imp;
+  qr.cl[qr.n_cl++] = trash;
+
+  qr.fi[qr.n_fi++] = imf;
+  qr.fi[qr.n_fi++] = tf;
+  qr.default_class = imp.classid;
+
+  if (link_qos_apply(i0.name, &qr) < 0) {
+    printf("qos apply: (%d) %s", errno, strerror(errno));
     return -1;
   }
-
-  link_htb_filter(i0.name, root, 20, 1, "dport", "443");
 
   printf("client: created fd = %d\n", n.fd);
   mnl_socket_close(nl);
