@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 
-#include "ns.h"
+#include "main.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -8,6 +8,7 @@
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <sched.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -32,7 +33,9 @@ int sysctl_write(const char *to, const char *buf) {
   return 0;
 }
 
-// execute in current ns
+// execute in current netns
+// prints child stderr -> parent stderr,
+// returns -errno even if child exit code < 0
 int exec_in(const char *argv[]) {
   if (!argv || !argv[0]) {
     return -EINVAL;
@@ -42,6 +45,7 @@ int exec_in(const char *argv[]) {
   if (p < 0)
     return -errno;
 
+  // for child
   if (p == 0) {
     execvp(argv[0], (char *const *)argv);
     perror("ns_exec: execvp");
@@ -58,7 +62,10 @@ int exec_in(const char *argv[]) {
   int code = WEXITSTATUS(st);
   if (code == 127)
     return -ENOENT; // exec fail
-  return code;
+
+  if (code != 0)
+    return -1; // not enum error , later maybe
+  return 0;
 }
 
 // execute cmdline in current ns

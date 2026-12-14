@@ -5,6 +5,7 @@
 #include "qos.h"
 #include <net/if.h>
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <libmnl/libmnl.h>
@@ -13,11 +14,11 @@
 #define MNL_SKBUFSZ                                                            \
   2048 // MNL_SKBUFSZ is macro so i can't use vla for stack arrays
 
-// node for net graph
+// node is dev or router
 struct node {
   char name[NODE_NAMESIZE]; // for log/debug
+  int fd;                   // namespace fd
 
-  int fd;               // namespace fd
   struct iface *ifs[8]; // 8 for mvp / linked list for project
   size_t n_if;
 };
@@ -40,15 +41,14 @@ struct iface {
   uint8_t prefix;
   uint8_t prefix6;
 
-  struct iface *gw; // gateway interface
-  // egress/ingress tc
-  int ns; // where is iface; basically node fd
+  struct iface *peer;
+  const struct qos_root *egress; // for ingress peer->egress
 };
 
 struct mnl_socket *initmnl();
 // apply.c
 int node_apply(struct node *n);
-int link_qos_apply(const char *ifname, const struct qos_root *qr);
+int link_qos_apply(struct iface *in, const struct qos_root *qr);
 
 // iface.c
 // netlink functions with exact interfaces (mnl_socket, iface name, ...)
