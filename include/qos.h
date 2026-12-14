@@ -35,7 +35,7 @@ struct qd_tbf {
 
 // unified class for classless qdiscs params for exact class/iface
 struct child_qdisc {
-  int parent, classid, handle;
+  int classid, handle;
   enum qdisc_kind kind;
   union {
     struct qd_netem *netem;
@@ -47,8 +47,8 @@ struct child_qdisc {
 
 // wrapper for "tc class ..."
 struct qos_class {
-  int parent, classid;
   const char *name; // name only in program for ux
+  int classid;
   int rate_kb, ceil_kb;
 
   struct child_qdisc *qdisc;
@@ -57,7 +57,7 @@ struct qos_class {
 
 // wrapper for "tc filter ..."
 struct qos_filter {
-  int parent, classid;
+  struct qos_class *c; // filter is linked to class
   int prio;
 
   const char *match, *val;
@@ -66,7 +66,7 @@ struct qos_filter {
 // qos main struct for ingress/egress for iface
 // htb based, if htb isn't needed use child_qdisc directly
 struct qos_root {
-  int handle, default_class;
+  int default_class;
 
   struct qos_class cl[16];
   int n_cl;
@@ -76,6 +76,8 @@ struct qos_root {
 };
 
 // for setting up qdiscs on ifaces which is linked (ifname, CONST params ...)
+int link_reset(const char *ifname);
+
 int link_set_netem(const char *ifname, const struct child_qdisc *cq);
 
 int link_set_tbf(const char *ifname, const struct child_qdisc *cq);
@@ -85,3 +87,5 @@ int link_htb_class(const char *ifname, const struct qos_class *c);
 int link_htb_filter(const char *ifname, const struct qos_filter *f);
 
 int link_set_htb(const char *ifname, const struct qos_root *r);
+
+int link_set_child(const char *ifname, const struct child_qdisc *ch);

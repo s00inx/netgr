@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <stdio.h>
 #include <unistd.h>
 
 // set up new netns fd
@@ -39,33 +40,39 @@ int node_apply(struct node *n) {
 
 // TODO: make delete logic for old qdiscs
 
-// idk temporary
-#define OK(expr)                                                               \
-  do {                                                                         \
-    int _r = (expr);                                                           \
-    if (_r < 0)                                                                \
-      return _r;                                                               \
-  } while (0)
+int if_qos_apply(struct iface *in, const struct qos_root *qr) {
+  int r, i, ret;
+  if ((ret = link_reset(in->name)) < 0) {
+    // not return, just warn
+  }
 
-int link_qos_apply(const char *ifname, const struct qos_root *qr) {
-  int r, i;
-
-  OK(link_set_htb(ifname, qr));
+  if ((ret = link_set_htb(in->name, qr)) < 0) {
+    fprintf(stderr, "link set htb: code %d (details above)", ret);
+    return ret;
+  };
 
   // create classes first
   for (i = 0; i < qr->n_cl; i++) {
-    const struct qos_class *c = &(qr->cl[i]);
-    OK(link_htb_class(ifname, c));
+    const struct qos_class c = qr->cl[i];
+    if ((ret = link_htb_class(in->name, &c) < 0)) {
+      return ret;
+    };
 
     if (qr->cl[i].child_on) {
-      OK(link_set_netem(ifname, c->qdisc));
+      if ((ret = link_set_child(in->name, c.qdisc)) < 0) {
+        return ret;
+      };
     }
   }
 
   for (r = 0; r < qr->n_fi; r++) {
-    const struct qos_filter *cf = &(qr->fi[r]);
-    OK(link_htb_filter(ifname, cf));
+    const struct qos_filter cf = qr->fi[r];
+    if ((ret = link_htb_filter(in->name, &cf) < 0)) {
+      return ret;
+    };
   }
+
+  in->egress = qr;
 
   return 0;
 }
