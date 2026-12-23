@@ -1,7 +1,7 @@
 #include "qos.h"
 #include "main.h"
 
-#include <asm-generic/errno.h>
+#include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +18,7 @@
 // reset qos for iface
 int link_reset(const char *ifname) {
   char cmd[256];
+
   snprintf(cmd, sizeof(cmd), "tc qdisc del dev %s root", ifname);
   return exec_in_str(cmd);
 }
@@ -56,7 +57,7 @@ int link_htb_filter(const char *ifname, const struct qos_filter *f) {
   }
 
   char cmd[256];
-  if (mask[0]) {
+  if (mask) {
     snprintf(cmd, sizeof(cmd),
              "tc filter add dev %s parent 1: protocol ip prio %d "
              "u32 match ip %s %s %s flowid 1:%d",
@@ -165,8 +166,10 @@ int link_set_child(const char *ifname, const struct child_qdisc *ch) {
     };
     break;
   case QDISC_TBF:
-    break;
-    ;
+    return -EINVAL; // placeholder
+
+  default:
+    return -EINVAL;
   }
 
   return 0;
