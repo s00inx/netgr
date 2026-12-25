@@ -9,24 +9,55 @@
 #include <stdint.h>
 
 #include <libmnl/libmnl.h>
+#include <sys/types.h>
 
 #define NODE_NAMESIZE 64
 #define MNL_SKBUFSZ                                                            \
   2048 // MNL_SKBUFSZ is macro so i can't use vla for stack arrays
+#define NGR_LIST_SIZE 64
 
-// node is dev or router
+enum node_kind { ND_DEV, ND_ROUTER };
+
 struct node {
+  enum node_kind kind;
   char name[NODE_NAMESIZE]; // for log/debug
   int fd;                   // namespace fd
-
-  struct iface *ifs[8]; // 8 for mvp / linked list for project
+  struct iface *ifs[8];     // 8 for mvp / linked list for project
   size_t n_if;
+};
+
+// edge with 2 states, 1st with names, 2nd with ptrs to nodes
+struct edge {
+  uint8_t handled;
+  union {
+    struct not_handled {
+      char a_name[NODE_NAMESIZE];
+      char b_name[NODE_NAMESIZE];
+    } nh;
+
+    struct handled {
+      struct node *a;
+      struct node *b;
+    } h;
+  };
+};
+
+// main struct storing all nodes-link links
+// do not need an dynamic array so nodes/links are stored in flat [64] array
+// maybe will rework it soon
+struct ngr {
+  struct node nodes[NGR_LIST_SIZE];
+  int n_nodes;
+
+  struct edge edges[256];
+  int n_edges;
 };
 
 // unified structure for ip4/6 addresses
 // in struct iface, might have both -> 2 ip_addr, each for 4/6
 struct ip_addr {
   uint8_t prefix;
+  uint8_t ipv;
   union {
     struct in_addr ip4;
     struct in6_addr ip6;
@@ -35,17 +66,14 @@ struct ip_addr {
 
 struct iface {
   char name[IFNAMSIZ];
-  struct in_addr ip; // ip in network byte order
-  struct in6_addr ip6;
-
-  uint8_t prefix;
-  uint8_t prefix6;
+  struct ip_addr ip;
+  struct ip_addr ip6;
 
   struct iface *peer;
   const struct qos_root *egress; // for ingress peer->egress
 };
 
-struct mnl_socket *initmnl();
+struct mnl_socket *initmnl(void);
 // apply.c
 int node_apply(struct node *n);
 int link_qos_apply(struct iface *in, const struct qos_root *qr);
