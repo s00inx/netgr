@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 // set up new netns fd
-int node_apply(struct node *n) {
+int node_ns(struct node *n) {
   int cur = open("/proc/self/ns/net", O_RDONLY | O_CLOEXEC);
   if (cur < 0) {
     return -errno;
