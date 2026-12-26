@@ -22,13 +22,18 @@ struct node {
   enum node_kind kind;
   char name[NODE_NAMESIZE]; // for log/debug
   int fd;                   // namespace fd
-  struct iface *ifs[8];     // 8 for mvp / linked list for project
+
+  struct iface *ifs[8]; // 8 for mvp / linked list for project
   size_t n_if;
 };
 
+enum edge_kind { LINK_UP, LINK_DOWN };
+
 // edge with 2 states, 1st with names, 2nd with ptrs to nodes
 struct edge {
+  enum edge_kind kind;
   uint8_t handled;
+
   union {
     struct not_handled {
       char a_name[NODE_NAMESIZE];
@@ -40,6 +45,8 @@ struct edge {
       struct node *b;
     } h;
   };
+
+  char br_name[IFNAMSIZ];
 };
 
 // main struct storing all nodes-link links
@@ -64,18 +71,26 @@ struct ip_addr {
   };
 };
 
+enum if_kind { IF_VETH, IF_BRIDGE };
+
 struct iface {
+  enum if_kind kind;
+
   char name[IFNAMSIZ];
+  struct node *nd;
+
   struct ip_addr ip;
   struct ip_addr ip6;
 
-  struct iface *peer;
+  struct iface *link; // up/down link
+  struct iface *peer; // p2p peer
+
   const struct qos_root *egress; // for ingress peer->egress
 };
 
 struct mnl_socket *initmnl(void);
 // apply.c
-int node_apply(struct node *n);
+int node_ns(struct node *n);
 int link_qos_apply(struct iface *in, const struct qos_root *qr);
 
 // iface.c
@@ -90,6 +105,9 @@ int if_set_gw(struct mnl_socket *nl, const char *oif_name,
               const struct in_addr *gw);
 int if_connect(struct mnl_socket *nl, const char *in_name,
                const char *out_name);
+int if_set_master(struct mnl_socket *nl, const char *ifname,
+                  const char *master_name);
+int if_add_bridge(struct mnl_socket *nl, const char *name);
 
 // ns.c
 // functions for setting up nses
