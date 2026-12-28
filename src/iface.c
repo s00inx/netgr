@@ -191,8 +191,8 @@ int if_set_master(struct mnl_socket *nl, const char *ifname,
   return mnl_ack(nl, nlh, buf, sizeof(buf));
 }
 
-// add ip/prefix addr to interface
-int if_add_addr(struct mnl_socket *nl, const char *ifname,
+// set ip4 addr to iface in current ns
+int if_setaddr4(struct mnl_socket *nl, const char *ifname,
                 const struct in_addr *ip, uint8_t prefix) {
   char buf[MNL_SKBUFSZ];
   memset(buf, 0, sizeof(buf));
@@ -221,37 +221,7 @@ int if_add_addr(struct mnl_socket *nl, const char *ifname,
   return mnl_ack(nl, nlh, buf, sizeof(buf));
 }
 
-// set ip 6 addr to iface in current ns
-int if_add_addr6(struct mnl_socket *nl, const char *ifname,
-                 const struct in6_addr *ip6, uint8_t prefix) {
-  char buf[MNL_SKBUFSZ];
-  memset(buf, 0, sizeof(buf));
-
-  struct nlmsghdr *nlh = mnl_nlmsg_put_header(buf);
-  nlh->nlmsg_type = RTM_NEWADDR;
-  nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE |
-                     NLM_F_REPLACE; // replace if exist
-  nlh->nlmsg_seq = next_seq();
-
-  int ifidx = (int)if_nametoindex(ifname);
-  if (ifidx == 0) {
-    return -ENODEV;
-  }
-
-  struct ifaddrmsg *ifa =
-      mnl_nlmsg_put_extra_header(nlh, sizeof(struct ifaddrmsg));
-  ifa->ifa_family = AF_INET6;
-  ifa->ifa_prefixlen = prefix;
-  ifa->ifa_index = (uint32_t)ifidx;
-  ifa->ifa_scope = 0;
-
-  mnl_attr_put(nlh, IFA_LOCAL, sizeof(*ip6), ip6);
-  mnl_attr_put(nlh, IFA_ADDRESS, sizeof(*ip6), ip6);
-
-  return mnl_ack(nl, nlh, buf, sizeof(buf));
-}
-
-// add default gateway
+// set gateway to node
 int if_set_gw(struct mnl_socket *nl, const char *oif_name,
               const struct in_addr *gw) {
   char buf[MNL_SKBUFSZ];

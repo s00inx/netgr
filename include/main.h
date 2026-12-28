@@ -32,20 +32,11 @@ enum edge_kind { LINK_UP, LINK_DOWN };
 // edge with 2 states, 1st with names, 2nd with ptrs to nodes
 struct edge {
   enum edge_kind kind;
-  uint8_t handled;
 
-  union {
-    struct not_handled {
-      char a_name[NODE_NAMESIZE];
-      char b_name[NODE_NAMESIZE];
-    } nh;
+  char a_name[NODE_NAMESIZE];
+  char b_name[NODE_NAMESIZE];
 
-    struct handled {
-      struct node *a;
-      struct node *b;
-    } h;
-  };
-
+  uint8_t has_bn;
   char br_name[IFNAMSIZ];
 };
 
@@ -60,31 +51,20 @@ struct ngr {
   int n_edges;
 };
 
-// unified structure for ip4/6 addresses
-// in struct iface, might have both -> 2 ip_addr, each for 4/6
-struct ip_addr {
-  uint8_t prefix;
-  uint8_t ipv;
-  union {
-    struct in_addr ip4;
-    struct in6_addr ip6;
-  };
+struct ip_a {
+  struct in_addr ip;
+  uint8_t prefixlen;
 };
 
 enum if_kind { IF_VETH, IF_BRIDGE };
 
 struct iface {
   enum if_kind kind;
-
   char name[IFNAMSIZ];
   struct node *nd;
 
-  struct ip_addr ip;
-  struct ip_addr ip6;
-
-  struct iface *link; // up/down link
-  struct iface *peer; // p2p peer
-
+  struct ip_a ip4;
+  struct iface *link;            // up/down link
   const struct qos_root *egress; // for ingress peer->egress
 };
 
@@ -99,8 +79,6 @@ int if_moveto(struct mnl_socket *nl, const char *ifname, int ns);
 int if_up(struct mnl_socket *nl, const char *ifname);
 int if_add_addr(struct mnl_socket *nl, const char *ifname,
                 const struct in_addr *ip, uint8_t prefix);
-int if_add_addr6(struct mnl_socket *nl, const char *ifname,
-                 const struct in6_addr *ip6, uint8_t prefix);
 int if_set_gw(struct mnl_socket *nl, const char *oif_name,
               const struct in_addr *gw);
 int if_connect(struct mnl_socket *nl, const char *in_name,
