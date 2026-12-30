@@ -1,3 +1,8 @@
+/*
+ * parse functions - getline -> strip -> tokenize -> validate all what can be
+ * validated "in place" -> map to handler -> handle.
+ */
+
 #include "config.h"
 #include "main.h"
 #include <errno.h>
@@ -52,19 +57,18 @@ static int line_tok(char *l, char *tok[], int max) {
 }
 
 // parse tokenized line with known indent level; return handler
-int parse_line(struct parser *p, int indent, char *tok[], size_t n_tok) {
-  if (!tok || indent < 0) {
-    return -1;
+int handle_line(struct parser *p, char *tok[], size_t n_tok) {
+  if (!tok || n_tok < 1) {
+    // line %d: ...
+    return -EINVAL;
   }
 
-  int n = 0;
-  const char *kw = tok[0]; // first word is command
-
+  const char *kw = tok[0];
   for (int i = 0; h[i].kw; i++) {
     if (strcmp(kw, h[i].kw) == 0) {
       return h[i].fn(p, tok, n_tok);
     }
   }
 
-  return 0;
+  return -EINVAL;
 }

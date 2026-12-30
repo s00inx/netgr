@@ -9,7 +9,7 @@ struct parser {
   struct node *cur_node;
 };
 
-void reset_parser(struct parser *p) { p->cur_node = NULL; }
+struct iface *iface_alloc(struct node *n);
 
 // handle.c - handlers with signature (parser *, char *[], int)
 struct handler {
@@ -18,6 +18,6 @@ struct handler {
 };
 extern struct handler h[];
 
-int handle_dev(struct parser *p, char *tok[], size_t n);
+int handle_dev_rt(struct parser *p, char *tok[], size_t n);
 int handle_link(struct parser *p, char *tok[], size_t n);
 int handle_bridge(struct parser *p, char *tok[], size_t n);
